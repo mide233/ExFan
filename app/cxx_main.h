@@ -13,7 +13,6 @@ extern "C"
 #include <sys/stat.h>
 #include <stdarg.h>
 #include "air001xx_hal.h"
-#include "str_res.h"
 #include "util.h"
 #include "driver_ssd1315.h"
 #include "driver_ssd1315_hal.h"
@@ -21,6 +20,12 @@ extern "C"
 #include "ui.h"
 
 #include "key_handler.h"
+
+    typedef struct
+    {
+        uint16_t sleep_time;
+        uint8_t brightness;
+    } Settings;
 
     extern I2C_HandleTypeDef I2cHandle;
     extern ssd1315_handle_t OledHandle;
@@ -30,7 +35,9 @@ extern "C"
     extern TIM_HandleTypeDef SpdMesTimHandle;
     extern TIM_IC_InitTypeDef SpdMesTimConfig;
 
-    extern uint16_t SpdA, SpdB;
+    extern Settings SysSettings;
+
+    extern uint16_t SpdA, SpdB, sleep_counter;
 
     void CppMain(); // 主程序函数
     void SystemClockConfig(void);

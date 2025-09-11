@@ -149,6 +149,7 @@ void TIM1_CC_IRQHandler()
         SpdMesLastB = HAL_TIM_ReadCapturedValue(&SpdMesTimHandle, TIM_CHANNEL_4);
         SpdMesCntB = 0;
     }
+    sleep_counter = 0; // Disable sleep mode when there is speed signal
 }
 
 void GPIOInit(void)

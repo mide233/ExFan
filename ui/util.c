@@ -159,19 +159,19 @@ int mini_sprintf(char *buffer, const char *format, ...)
     return buf_ptr - buffer;
 }
 
-char *float_to_str(float value)
+char *float_to_str(float value, uint8_t round)
 {
     static char buffer[32];
     int int_part = (int)value;
-    int frac_part = (int)((value - int_part) * 100);
+    int frac_part = (int)((value - int_part) * (round > 1 ? 100 : 10));
 
     if (value < 0)
     {
-        mini_sprintf(buffer, "-%d.%02d", -int_part, -frac_part);
+        mini_sprintf(buffer, round > 1 ? "-%d.%02d" : "-%d.%d", -int_part, -frac_part);
     }
     else
     {
-        mini_sprintf(buffer, "%d.%02d", int_part, frac_part);
+        mini_sprintf(buffer, round > 1 ? "%d.%02d" : "%d.%d", int_part, frac_part);
     }
 
     return buffer;

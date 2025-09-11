@@ -9,23 +9,23 @@ TIM_HandleTypeDef SpdMesTimHandle;
 TIM_OC_InitTypeDef PwmTimConfig;
 TIM_IC_InitTypeDef SpdMesTimConfig;
 
-uint16_t SpdA, SpdB;
+Settings SysSettings;
+
+uint16_t SpdA, SpdB, sleep_counter = 0;
 
 // 主程序入口
 void CppMain()
 {
-    float counter = 0;
+    SysSettings.sleep_time = 300;
+    SysSettings.brightness = 63;
+
+    uint8_t last_page_index = 0;
 
     while (1)
     {
-        // SW6208_ReadVBUS, SW6208_IsCharging, SW6208_ReadCapacity
-        // SW6208_ReadVBUS() * SW6208_ReadIDischarge() / 1000, PwmTimConfig.Pulse, Spd
         // UI START
         ssd1315_clear_by_color(&OledHandle, 0x00, 0);
-        counter = counter < 26 ? counter : 26;
-        // ssd1315_gram_draw_rbox(&OledHandle, counter, 0, 32, 48, 5);
-        // ssd1315_gram_write_string(&OledHandle, 0, 0, (char *)STR_TEST, 14, 100, SSD1315_FONT_16);
-        // ssd1315_gram_draw_rframe(&OledHandle, (float)((int)(easeOutExpo(counter / 30) * 10) % 128), (float)(test_y % 64), 15.0, 15.0, 5);
+
         switch (page_index)
         {
         case -1:
@@ -37,14 +37,15 @@ void CppMain()
         case 1:
             ui_page_fan_status();
             break;
+        case 2:
+            ui_page_setting();
+            break;
 
         default:
             break;
         }
 
         ssd1315_gram_update(&OledHandle);
-
-        // UI END
 
         if (!SW6208_IsA1PortON())
         {
@@ -53,34 +54,43 @@ void CppMain()
 
         if (key_status != -1)
         {
+            sleep_counter = 0;
+
             switch (key_status)
             {
             case KEY_UP_INDEX:
                 key_status = -1;
 
-                if (page_index == 0)
+                if (page_index == 0 || page_index == 1)
                 {
+                    last_page_index = page_index;
                     page_index++;
                     ease_counter = 20;
                 }
+                else if (page_index == 2)
+                {
+                    last_page_index = page_index;
+                    page_index = 0;
+                    ease_counter = 20;
+                }
 
-                // startFan();
                 break;
             case KEY_DOWN_INDEX:
                 key_status = -1;
 
-                if (page_index == 1)
+                if (page_index == 1 || page_index == 2)
                 {
+                    last_page_index = page_index;
                     page_index--;
                     ease_counter = 20;
                 }
                 else if (page_index == 0)
                 {
+                    last_page_index = page_index;
                     page_index = -1;
                     ease_counter = 20;
                 }
 
-                // stopFan();
                 break;
             case KEY_RIGHT_INDEX:
                 key_status = -1;
@@ -91,6 +101,11 @@ void CppMain()
                         PwmTimConfig.Pulse += 50;
                     if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_6) == GPIO_PIN_SET)
                         applyPwmConf();
+                }
+                else if (page_index == 2)
+                {
+                    SysSettings.brightness = SysSettings.brightness < 255 ? SysSettings.brightness + 8 : 255;
+                    ssd1315_set_contrast(&OledHandle, SysSettings.brightness);
                 }
 
                 break;
@@ -103,6 +118,11 @@ void CppMain()
                         PwmTimConfig.Pulse -= 50;
                     if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_6) == GPIO_PIN_SET)
                         applyPwmConf();
+                }
+                else if (page_index == 2)
+                {
+                    SysSettings.brightness = SysSettings.brightness > 0 ? SysSettings.brightness - 8 : 0;
+                    ssd1315_set_contrast(&OledHandle, SysSettings.brightness);
                 }
 
                 break;
@@ -128,11 +148,16 @@ void CppMain()
                 key_status = -1;
                 if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_6) == GPIO_PIN_SET)
                     applyPwmConf();
+                if (page_index == 2)
+                    ssd1315_set_contrast(&OledHandle, SysSettings.brightness);
+
                 break;
             case KEY_RIGHT_LONG_PRESS_INDEX:
                 key_status = -1;
                 if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_6) == GPIO_PIN_SET)
                     applyPwmConf();
+                if (page_index == 2)
+                    ssd1315_set_contrast(&OledHandle, SysSettings.brightness);
                 break;
 
             default:
@@ -140,7 +165,7 @@ void CppMain()
                 break;
             }
         }
-        else
+        else // Long press handling
         {
             for (uint8_t i = 0; i < 5; i++)
             {
@@ -155,10 +180,14 @@ void CppMain()
                     case KEY_LEFT_INDEX:
                         if (PwmTimConfig.Pulse > 0 && page_index == 0)
                             PwmTimConfig.Pulse -= 50;
+                        if (page_index == 2 && SysSettings.brightness >= 8)
+                            SysSettings.brightness -= 8;
                         break;
                     case KEY_RIGHT_INDEX:
                         if (PwmTimConfig.Pulse < 1800 && page_index == 0)
                             PwmTimConfig.Pulse += 50;
+                        if (page_index == 2 && SysSettings.brightness <= 247)
+                            SysSettings.brightness += 8;
                         break;
 
                     default:
@@ -168,8 +197,16 @@ void CppMain()
             }
         }
 
+        if (sleep_counter >= SysSettings.sleep_time)
+        {
+            stopFan();
+            page_index = -1;
+            ease_counter = 20;
+            sleep_counter = 0;
+        }
+
         key_handler_update();
         SW6208_WorkerUpdate();
-        counter++;
+        sleep_counter++;
     }
 }

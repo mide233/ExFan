@@ -17,6 +17,7 @@ extern "C"
     void ui_page_main();
     void ui_page_fan_status();
     void ui_page_sleep();
+    void ui_page_setting();
 
 #ifdef __cplusplus
 }
