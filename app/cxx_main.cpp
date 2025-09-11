@@ -19,8 +19,6 @@ void CppMain()
     SysSettings.sleep_time = 300;
     SysSettings.brightness = 63;
 
-    uint8_t last_page_index = 0;
-
     while (1)
     {
         // UI START
@@ -63,13 +61,11 @@ void CppMain()
 
                 if (page_index == 0 || page_index == 1)
                 {
-                    last_page_index = page_index;
                     page_index++;
                     ease_counter = 20;
                 }
                 else if (page_index == 2)
                 {
-                    last_page_index = page_index;
                     page_index = 0;
                     ease_counter = 20;
                 }
@@ -80,13 +76,11 @@ void CppMain()
 
                 if (page_index == 1 || page_index == 2)
                 {
-                    last_page_index = page_index;
                     page_index--;
                     ease_counter = 20;
                 }
                 else if (page_index == 0)
                 {
-                    last_page_index = page_index;
                     page_index = -1;
                     ease_counter = 20;
                 }
