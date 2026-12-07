@@ -18,14 +18,14 @@ static void key_finish_release(uint8_t index, uint32_t now)
     if (key_wake_mask & (1U << index))
     {
         key_wake_mask &= (uint8_t)~(1U << index);
-        if (index == KEY_CENTER_INDEX && dur10 > 32U)
+        if (index == KEY_CENTER_INDEX && dur10 >= 32U)
         {
             key_status = (int8_t)(10 + index);
         }
     }
     else
     {
-        if (dur10 > 32U)
+        if (dur10 >= 32U)
         {
             key_status = (int8_t)(10 + index);
         }
@@ -93,13 +93,15 @@ void key_handler_update(void)
             }
             else
             {
-                uint32_t dur10 = (now - key_press_tick[i]) / 10U;
+                uint32_t pt = key_press_tick[i];
+                uint32_t cur = HAL_GetTick();
+                uint32_t dur10 = (cur - pt) / 10U;
                 if (dur10 < 1U)
                     dur10 = 1U;
                 else if (dur10 > 127U)
                     dur10 = 127U;
                 key_info_arr[i] = -(int8_t)dur10;
-                last_activity_tick = now;
+                last_activity_tick = cur;
             }
         }
         else if (pressed)

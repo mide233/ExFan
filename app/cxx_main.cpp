@@ -208,8 +208,9 @@ void CppMain()
             }
         }
 
+        uint32_t act_tick = last_activity_tick;
         if (!fanIsActive() && page_index != -1 &&
-            (HAL_GetTick() - last_activity_tick) >= ((uint32_t)SysSettings.sleep_time * 33U))
+            (HAL_GetTick() - act_tick) >= ((uint32_t)SysSettings.sleep_time * 33U))
         {
             stopFan();
             page_index = -1;

@@ -299,7 +299,6 @@ void stopFan(void)
     HAL_GPIO_WritePin(GPIOA, GPIO_PIN_6, GPIO_PIN_RESET);
     setFanDutyRaw(0U);
 
-    HAL_NVIC_DisableIRQ(TIM1_BRK_UP_TRG_COM_IRQn);
     HAL_NVIC_DisableIRQ(TIM1_CC_IRQn);
     TIM1_ResetSpeedCapture();
 }
@@ -318,9 +317,12 @@ void fanService(void)
 
     last_activity_tick = now;
 
-    if (SpdA != 0U && (now - last_spd_a_tick) > FAN_RPM_TIMEOUT_MS)
+    uint32_t t_a = last_spd_a_tick;
+    uint32_t t_b = last_spd_b_tick;
+    now = HAL_GetTick();
+    if (SpdA != 0U && (now - t_a) > FAN_RPM_TIMEOUT_MS)
         SpdA = 0U;
-    if (SpdB != 0U && (now - last_spd_b_tick) > FAN_RPM_TIMEOUT_MS)
+    if (SpdB != 0U && (now - t_b) > FAN_RPM_TIMEOUT_MS)
         SpdB = 0U;
 
     switch (fan_phase)
@@ -347,7 +349,6 @@ void fanService(void)
                 if (vbus_ok_cnt >= 2U)
                 {
                     TIM1_ResetSpeedCapture();
-                    HAL_NVIC_EnableIRQ(TIM1_BRK_UP_TRG_COM_IRQn);
                     HAL_NVIC_EnableIRQ(TIM1_CC_IRQn);
                     if (PwmTimConfig.Pulse == 0U)
                     {

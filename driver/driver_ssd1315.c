@@ -855,6 +855,18 @@ uint8_t ssd1315_gram_draw_rbox(ssd1315_handle_t *handle, float x, float y, float
     {
         return 3; /* return error */
     }
+    if (w_int == 0 || h_int == 0)
+    {
+        return 0;
+    }
+    if (r_int > w_int / 2)
+    {
+        r_int = w_int / 2;
+    }
+    if (r_int > h_int / 2)
+    {
+        r_int = h_int / 2;
+    }
 
     /* Draw the main rectangle */
     for (i = r_int; i < w_int - r_int; i++)
@@ -1011,6 +1023,18 @@ uint8_t ssd1315_gram_draw_rframe(ssd1315_handle_t *handle, float x, float y, flo
     if (handle->inited != 1) /* check handle initialization */
     {
         return 3; /* return error */
+    }
+    if (w_int == 0 || h_int == 0)
+    {
+        return 0;
+    }
+    if (r_int > w_int / 2)
+    {
+        r_int = w_int / 2;
+    }
+    if (r_int > h_int / 2)
+    {
+        r_int = h_int / 2;
     }
 
     /* Draw top and bottom lines (excluding corners) */

@@ -172,24 +172,20 @@ void TIMInit(void)
     GPIO_InitStruct.Alternate = GPIO_AF4_TIM14;
     HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
 
-    // INIT SPEED MEASURE TIM
+    // INIT SPEED MEASURE TIM (48MHz / 144 = 333.333kHz, 3us/tick, 196.6ms wrap -> RPM = 10,000,000 / delta)
     SpdMesTimHandle.Instance = TIM1;
     SpdMesTimHandle.Init.Period = 65535;                         /* 自动重装载值 */
-    SpdMesTimHandle.Init.Prescaler = 31;                         /* 预分频为15 */
+    SpdMesTimHandle.Init.Prescaler = 143;                        /* 预分频144分频 -> 333.333kHz */
     SpdMesTimHandle.Init.CounterMode = TIM_COUNTERMODE_UP;       /* 向上计数 */
     SpdMesTimHandle.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1; /* 时钟不分频 */
     if (HAL_TIM_Base_Init(&SpdMesTimHandle) != HAL_OK)
         Error_Handler();
-    if (HAL_TIM_Base_Start_IT(&SpdMesTimHandle) != HAL_OK)
-        Error_Handler();
 
-    HAL_NVIC_SetPriority(TIM1_BRK_UP_TRG_COM_IRQn, 1, 0);
-
-    // CONF SPEED MEASURE TIM
+    // CONF SPEED MEASURE TIM (ICFilter=0x0F -> fDTS/32, N=8 -> ~5.3us硬件消抖滤波)
     SpdMesTimConfig.ICPolarity = TIM_ICPOLARITY_FALLING;
     SpdMesTimConfig.ICSelection = TIM_ICSELECTION_DIRECTTI;
     SpdMesTimConfig.ICPrescaler = TIM_ICPSC_DIV1;
-    SpdMesTimConfig.ICFilter = 0;
+    SpdMesTimConfig.ICFilter = 0x0F;
     if (HAL_TIM_IC_ConfigChannel(&SpdMesTimHandle, &SpdMesTimConfig, TIM_CHANNEL_3) != HAL_OK)
         Error_Handler();
     if (HAL_TIM_IC_Start_IT(&SpdMesTimHandle, TIM_CHANNEL_3) != HAL_OK)
@@ -204,9 +200,9 @@ void TIMInit(void)
     if (HAL_TIM_Base_Start(&SpdMesTimHandle) != HAL_OK)
         Error_Handler();
 
-    // INIT PWM TIM
+    // INIT PWM TIM (48MHz / 1800 = 26.67kHz, CCR1=1800 -> 100.0%高电平)
     PwmTimHandle.Instance = TIM14;                                       /* 选择TIM14 */
-    PwmTimHandle.Init.Period = 1800;                                     /* 自动重装载值 */
+    PwmTimHandle.Init.Period = FAN_PWM_PERIOD - 1U;                      /* 自动重装载值1799 */
     PwmTimHandle.Init.Prescaler = 0;                                     /* 预分频为0 */
     PwmTimHandle.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;            /* 时钟不分频 */
     PwmTimHandle.Init.CounterMode = TIM_COUNTERMODE_UP;                  /* 向上计数 */
@@ -233,15 +229,12 @@ void TIMInit(void)
     PwmTimConfig.Pulse = 600;
 }
 
-static volatile uint32_t SpdMesCntA = 0, SpdMesCntB = 0;
-static volatile uint32_t SpdMesLastA = 0, SpdMesLastB = 0;
+static volatile uint16_t SpdMesLastA = 0, SpdMesLastB = 0;
 static volatile uint8_t SpdMesPrimedA = 0, SpdMesPrimedB = 0;
 
 void TIM1_ResetSpeedCapture(void)
 {
     __disable_irq();
-    SpdMesCntA = 0;
-    SpdMesCntB = 0;
     SpdMesLastA = 0;
     SpdMesLastB = 0;
     SpdMesPrimedA = 0;
@@ -254,82 +247,51 @@ void TIM1_ResetSpeedCapture(void)
     __enable_irq();
 }
 
-void TIM1_BRK_UP_TRG_COM_IRQHandler()
+static void tim1_update_rpm(uint16_t cap, uint32_t now,
+                            volatile uint16_t *last_cap, volatile uint8_t *primed,
+                            volatile uint32_t *last_tick, volatile uint16_t *spd_out)
 {
-    if (__HAL_TIM_GET_FLAG(&SpdMesTimHandle, TIM_FLAG_UPDATE))
+    if (*primed && (now - *last_tick) < 180U)
     {
-        __HAL_TIM_CLEAR_FLAG(&SpdMesTimHandle, TIM_FLAG_UPDATE);
-        if (SpdMesCntA < 0x10000000U)
-            SpdMesCntA += 65536U;
-        if (SpdMesCntB < 0x10000000U)
-            SpdMesCntB += 65536U;
+        uint16_t delta = (uint16_t)(cap - *last_cap);
+        /* 333 ticks @ 333.33kHz ~= 30,030 RPM upper sanity bound */
+        if (delta >= 333U)
+        {
+            uint32_t rpm = 10000000U / delta;
+            uint16_t prev = *spd_out;
+            *spd_out = (prev == 0U) ? (uint16_t)rpm : (uint16_t)((prev * 3U + rpm + 2U) / 4U);
+        }
+        else
+        {
+            /* Ignore sub-millisecond glitch without corrupting last_cap */
+            return;
+        }
     }
+    else
+    {
+        *primed = 1U;
+    }
+    *last_cap = cap;
+    *last_tick = now;
 }
 
 void TIM1_CC_IRQHandler()
 {
-    uint8_t updated = 0;
-    if (__HAL_TIM_GET_FLAG(&SpdMesTimHandle, TIM_FLAG_UPDATE))
-    {
-        __HAL_TIM_CLEAR_FLAG(&SpdMesTimHandle, TIM_FLAG_UPDATE);
-        if (SpdMesCntA < 0x10000000U)
-            SpdMesCntA += 65536U;
-        if (SpdMesCntB < 0x10000000U)
-            SpdMesCntB += 65536U;
-        updated = 1;
-    }
+    uint32_t now = HAL_GetTick();
 
     if (__HAL_TIM_GET_FLAG(&SpdMesTimHandle, TIM_FLAG_CC3))
     {
         __HAL_TIM_CLEAR_FLAG(&SpdMesTimHandle, TIM_FLAG_CC3);
-        uint32_t cap = HAL_TIM_ReadCapturedValue(&SpdMesTimHandle, TIM_CHANNEL_3);
-        if (SpdMesPrimedA)
-        {
-            uint32_t cnt = SpdMesCntA;
-            if (updated && cap > 0x8000U && cnt >= 65536U)
-                cnt -= 65536U;
-            uint32_t total = cnt + cap;
-            if (total > SpdMesLastA)
-            {
-                uint32_t delta = total - SpdMesLastA;
-                uint32_t rpm = 45000000U / delta;
-                SpdA = (rpm > 65535U) ? 65535U : (uint16_t)rpm;
-                last_spd_a_tick = HAL_GetTick();
-            }
-        }
-        else
-        {
-            SpdMesPrimedA = 1;
-        }
-        SpdMesLastA = cap;
-        SpdMesCntA = (updated && cap > 0x8000U) ? 65536U : 0U;
+        uint16_t cap = (uint16_t)HAL_TIM_ReadCapturedValue(&SpdMesTimHandle, TIM_CHANNEL_3);
+        tim1_update_rpm(cap, now, &SpdMesLastA, &SpdMesPrimedA, &last_spd_a_tick, &SpdA);
     }
     if (__HAL_TIM_GET_FLAG(&SpdMesTimHandle, TIM_FLAG_CC4))
     {
         __HAL_TIM_CLEAR_FLAG(&SpdMesTimHandle, TIM_FLAG_CC4);
-        uint32_t cap = HAL_TIM_ReadCapturedValue(&SpdMesTimHandle, TIM_CHANNEL_4);
-        if (SpdMesPrimedB)
-        {
-            uint32_t cnt = SpdMesCntB;
-            if (updated && cap > 0x8000U && cnt >= 65536U)
-                cnt -= 65536U;
-            uint32_t total = cnt + cap;
-            if (total > SpdMesLastB)
-            {
-                uint32_t delta = total - SpdMesLastB;
-                uint32_t rpm = 45000000U / delta;
-                SpdB = (rpm > 65535U) ? 65535U : (uint16_t)rpm;
-                last_spd_b_tick = HAL_GetTick();
-            }
-        }
-        else
-        {
-            SpdMesPrimedB = 1;
-        }
-        SpdMesLastB = cap;
-        SpdMesCntB = (updated && cap > 0x8000U) ? 65536U : 0U;
+        uint16_t cap = (uint16_t)HAL_TIM_ReadCapturedValue(&SpdMesTimHandle, TIM_CHANNEL_4);
+        tim1_update_rpm(cap, now, &SpdMesLastB, &SpdMesPrimedB, &last_spd_b_tick, &SpdB);
     }
-    last_activity_tick = HAL_GetTick();
+    last_activity_tick = now;
 }
 
 void GPIOInit(void)
