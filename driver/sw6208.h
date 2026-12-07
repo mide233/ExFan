@@ -73,6 +73,8 @@ extern "C"
         uint8_t capacity; // 0x7E
     };
 
+    extern volatile struct SW6208_StatusTypedef SW6208_Status;
+
 // SW6208 I2C 地址，为0x3C左移一位，最低位为0
 #ifndef SW6208_I2C_ADDR
 #define SW6208_I2C_ADDR 0x78
@@ -598,11 +600,12 @@ extern "C"
 #define SW6208_TEMP_BST_100 0x00U // boost温度自适应阈值100°C
     /*******************************函数声明区*************************************/
     // 基本操作区
-    void SW6208_ByteWrite(uint8_t reg, uint8_t data);
-    void SW6208_ByteRead(uint8_t reg, volatile uint8_t *data);
-    void SW6208_ByteModify(uint8_t reg, uint8_t mask, uint8_t data);
+    uint8_t SW6208_ByteWrite(uint8_t reg, uint8_t data);
+    uint8_t SW6208_ByteRead(uint8_t reg, volatile uint8_t *data);
+    uint8_t SW6208_ByteModify(uint8_t reg, uint8_t mask, uint8_t data);
     // 数据读取区
     void SW6208_ADCLoad(void);         // 从芯片读取ADC数据与NTC寄存器（0x13,0x14,0x48）
+    uint8_t SW6208_ReadVBUSNow(uint16_t *raw_out); // 立即采样一次VBUS ADC原始值
     float SW6208_ReadVBUS(void);       // 读取BUS电压
     float SW6208_ReadVBAT(void);       // 读取BAT电压
     float SW6208_ReadTCHIP(void);      // 读取芯片温度
@@ -644,7 +647,8 @@ extern "C"
     void SW6208_PortCRoleSet(uint8_t role); // 设置C口角色，0：DRP，1：SINK，2：SOURCE);
     // 初始化
     void SW6208_Init(void);             // 初始化，最好系统上电后立刻执行
-    uint8_t SW6208_IsInitialized(void); // 检测SW6208是否已初始化过，须在SW6208_PortLoad()后执行
+    void SW6208_SetSleepLightLoad(uint8_t sleep_mode); // 切换清醒/休眠轻载检测配置
+    uint8_t SW6208_IsInitialized(void); // 检测SW6208是否已初始化过，须在SW6208_StatusLoad()后执行
     void SW6208_WorkerUpdate(void);
 
 #ifdef __cplusplus

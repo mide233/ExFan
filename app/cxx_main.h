@@ -37,10 +37,20 @@ extern "C"
 
     extern Settings SysSettings;
 
-    extern uint16_t SpdA, SpdB, sleep_counter;
+    extern volatile uint16_t SpdA, SpdB;
+    extern volatile uint32_t last_spd_a_tick, last_spd_b_tick;
+    extern volatile uint32_t last_activity_tick;
 
     void CppMain(); // 主程序函数
     void SystemClockConfig(void);
+    void TIM1_ResetSpeedCapture(void);
+
+    uint8_t I2C_InitSafe(void);
+    void I2C_RecoverBus(void);
+    void I2C_PrepareSleep(void);
+    void I2C_ResumeAfterSleep(void);
+    uint8_t I2C_MemWriteSafe(uint16_t dev_addr, uint16_t mem_addr, uint8_t *data, uint16_t size, uint32_t timeout_ms);
+    uint8_t I2C_MemReadSafe(uint16_t dev_addr, uint16_t mem_addr, uint8_t *data, uint16_t size, uint32_t timeout_ms);
 
     // C PART END
 

@@ -74,11 +74,8 @@ uint8_t ssd1315_interface_iic_deinit(void)
  */
 uint8_t ssd1315_interface_iic_write(uint8_t addr, uint8_t reg, uint8_t *buf, uint16_t len)
 {
-    HAL_I2C_Mem_Write_DMA(&I2cHandle, addr, reg, I2C_MEMADD_SIZE_8BIT, buf, len);
-    while (HAL_I2C_GetState(&I2cHandle) != HAL_I2C_STATE_READY)
-        ;
-
-    return 0;
+    uint32_t timeout = (len > 16U) ? 80U : 20U;
+    return I2C_MemWriteSafe(addr, reg, buf, len, timeout);
 }
 
 /**
@@ -137,6 +134,77 @@ uint8_t ssd1315_interface_reset_gpio_write(uint8_t value)
     return 0;
 }
 
+static uint8_t ssd1315_send_init_seq(uint8_t contrast)
+{
+    const uint8_t init_cmds[] = {
+        0xAE, // Display OFF
+        0x00, // Low column address
+        0x10, // High column address
+        0x81,
+        contrast, // Contrast
+        0xA4, // Output follows RAM content
+        0xA6, // Normal display
+        0x20, // Memory Addressing Mode
+        0x01, // Vertical Addressing Mode
+        0x21, // Column address range
+        0x00,
+        0x7F,
+        0x22, // Page address range
+        0x00,
+        0x07,
+        0xB0,
+        0xC8, // COM Output Scan Direction
+        0x40, // Display start line 0
+        0xA1, // Segment re-map
+        0xA8, // MUX ratio 64
+        0x3F,
+        0xD3, // Display offset 0
+        0x00,
+        0xDA, // COM pins hardware config
+        0x12,
+        0xD5, // Display clock divide / osc freq
+        0xF0,
+        0xD9, // Pre-charge period
+        0x22,
+        0xDB, // VCOMH deselect level
+        0x10,
+        0x8D, // Charge pump setting
+        0x14, // Enable charge pump
+        0xAF  // Display ON
+    };
+
+    for (uint8_t i = 0; i < sizeof(init_cmds); i++)
+    {
+        uint8_t cmd = init_cmds[i];
+        if (ssd1315_write_cmd(&OledHandle, &cmd, 1) != 0)
+            return 1;
+    }
+
+    return 0;
+}
+
+uint8_t ssd1315_wakeup_init(uint8_t contrast)
+{
+    if (ssd1315_send_init_seq(contrast) == 0)
+        return 0;
+
+    HAL_Delay(20);
+    I2C_RecoverBus();
+    return ssd1315_send_init_seq(contrast);
+}
+
+uint8_t ssd1315_sleep_off(void)
+{
+    const uint8_t off_cmds[] = {0xAE, 0x8D, 0x10};
+    uint8_t res = 0;
+    for (uint8_t i = 0; i < sizeof(off_cmds); i++)
+    {
+        uint8_t cmd = off_cmds[i];
+        res |= ssd1315_write_cmd(&OledHandle, &cmd, 1);
+    }
+    return res;
+}
+
 uint8_t ssd1315_iic_init(ssd1315_interface_t interface, ssd1315_address_t addr)
 {
     /* link functions */
@@ -178,67 +246,5 @@ uint8_t ssd1315_iic_init(ssd1315_interface_t interface, ssd1315_address_t addr)
         return 1;
     }
 
-    const uint8_t SSD1306_Init_Array[] = {
-        0xAE, // 0xAE, Display OFF (sleep mode)
-        0x00, //---set low column address
-        0x10, //---set high column address
-        0x81,
-        0X3F, // set contrast control register, 2 bytes, 0x00 - 0xFF
-        0xA4, // Output follows RAM content
-        0xA6, // Normal display (RESET)
-        0x20, // Set Memory Addressing Mode, 2 bytes
-        0x01, // Horizontal Addressing Mode (slide horizontally and goto next page)
-        0xB0, // Set Page Address, 3 bytes,For Horizontal and Vertical Addressing Mode only
-        0x22,
-        0x00, // From Page 0
-        0x07, // To Page 7
-        /**
-         * COM Output Scan Direction
-         * 0xC0: normal mode (RESET) Scan from COM0 to COM[N –1]
-         * 0xC8: remapped mode. Scan from COM[N-1] to COM0 */
-        0xC8, // Set COM Output Scan Direction
-        /**
-         * Set display RAM display start line register from 0-63 */
-        0x40,
-        /**
-         * Segment Re-map
-         * 0xA0: column address 0 is mapped to SEG0 (RESET),
-         * 0xA1: column address 127 is mapped to SEG0 */
-        0xA1,
-        /**
-         * Set MUX ratio to N+1 MUX
-         * N=A[5:0]: from 16MUX to 64MUX, RESET=111111b (i.e. 63d, 64MUX)
-         * A[5:0] from 0 to 14 are invalid entry.*/
-        0xA8,
-        0x3F,
-        /**
-         * Set Display Offset, Set vertical shift by COM from 0d~63d
-         * The value is reset to 00h after RESET */
-        0xD3,
-        0x00, // offset in vertical
-        /**
-         * Set COM Pins Hardware Configuration
-         * A[4]=0b, Sequential COM pin configuration
-         * A[4]=1b(RESET), Alternative COM pin configuration
-         * A[5]=0b(RESET), Disable COM Left/Right remap
-         * A[5]=1b, Enable COM Left/Right remap */
-        0xDA,
-        0x12, // A[4]=0, A[5]=1
-        0xD5, // Set Display Divide Ratio/Oscillator Frequency
-        0xF0, // divide ratio
-        0xD9, // Set Pre-charge Period
-        0x22,
-        0xDB, // Set V COMH Deselect Level
-        0x10, // 0.77 * Vcc (RESET)
-        0x8D, // charge pump setting
-        0x14, // Enable charge pump during display on
-        0xAF  // Display ON in normal mode
-    };
-
-    for (uint8_t i = 0; i < sizeof(SSD1306_Init_Array) / sizeof(uint8_t); i++)
-    {
-        ssd1315_write_cmd(&OledHandle, (uint8_t *)&SSD1306_Init_Array[i], 1);
-    }
-
-    return 0;
+    return ssd1315_send_init_seq(0x3F);
 }

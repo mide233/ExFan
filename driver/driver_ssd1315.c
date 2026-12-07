@@ -387,8 +387,7 @@ uint8_t ssd1315_clear_by_color(ssd1315_handle_t *handle, uint8_t color, uint8_t 
  */
 uint8_t ssd1315_gram_update(ssd1315_handle_t *handle)
 {
-    uint8_t i;
-    uint8_t n;
+    uint8_t addr_cmds[] = {0x21, 0x00, 0x7F, 0x22, 0x00, 0x07};
 
     if (handle == NULL) /* check handle */
     {
@@ -399,7 +398,14 @@ uint8_t ssd1315_gram_update(ssd1315_handle_t *handle)
         return 3; /* return error */
     }
 
-    ssd1315_write_data(handle, &handle->gram[0][0], 1024);
+    if (ssd1315_write_cmd(handle, addr_cmds, sizeof(addr_cmds)) != 0)
+    {
+        return 1;
+    }
+    if (ssd1315_write_data(handle, &handle->gram[0][0], 1024) != 0)
+    {
+        return 1;
+    }
 
     return 0; /* success return 0 */
 }

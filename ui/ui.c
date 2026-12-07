@@ -6,8 +6,12 @@ float fan_lock_ease = 0;
 
 void ui_draw_status_bar(uint8_t y_position, float watt, uint8_t batt)
 {
-    uint8_t progress_l = watt / 22.5 * 64;
-    uint8_t progress_r = batt / 100.0 * 64;
+    if (watt < 0.0f)
+        watt = 0.0f;
+    if (batt > 100U)
+        batt = 100U;
+    uint8_t progress_l = (watt >= 22.5f) ? 64U : (uint8_t)(watt / 22.5f * 64.0f);
+    uint8_t progress_r = (uint8_t)(batt / 100.0f * 64.0f);
 
     ssd1315_gram_draw_box(&OledHandle, 0, y_position, 16, progress_l, SSD1315_COLOR_WHITE, 0);
     ssd1315_gram_draw_box(&OledHandle, 128 - progress_r, y_position, 16, progress_r, SSD1315_COLOR_WHITE, 0);
@@ -16,11 +20,11 @@ void ui_draw_status_bar(uint8_t y_position, float watt, uint8_t batt)
     ssd1315_gram_draw_box(&OledHandle, 60, y_position, 16, 1, SSD1315_COLOR_WHITE, -0.5);
     ssd1315_gram_draw_box(&OledHandle, 60 + 12, y_position, 16, 1, SSD1315_COLOR_WHITE, -0.5);
 
-    char msg_buf[8];
+    char msg_buf[16];
     mini_sprintf(msg_buf, SW6208_IsCharging() ? "%sW+" : "%sW", float_to_str(watt, SW6208_IsCharging() ? 1 : 2));
     ssd1315_gram_write_string(&OledHandle, 2, y_position, msg_buf, 8, SSD1315_COLOR_INVERSE, SSD1315_FONT_16);
     // clear buf
-    memset(msg_buf, 0, 8);
+    memset(msg_buf, 0, sizeof(msg_buf));
     mini_sprintf(msg_buf, "%s%d%%", SW6208_IsCharging() ? "+" : "", batt);
     ssd1315_gram_write_string(&OledHandle, 126 - (batt > 99 ? 8 * 4 : (batt > 9 ? 8 * 3 : 8 * 2)) - (SW6208_IsCharging() ? 8 : 0), y_position, msg_buf, 8, SSD1315_COLOR_INVERSE, SSD1315_FONT_16);
 }
@@ -36,10 +40,11 @@ void ui_draw_brightness_bar(uint8_t y_position)
 
 void ui_draw_control_bar(uint8_t y_position)
 {
-    if (y_position - 40 > 0 && y_position - 40 < 32)
+    if (y_position > 40 && (y_position - 40) < 32)
     {
-        uint8_t fan_duty_percent = PwmTimConfig.Pulse / 1800.0f * 100;
-        float fan_lock = ((HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_6) == GPIO_PIN_SET) ? 1 : (key_info_arr[4] < 0 ? (-(key_info_arr[4] < -12 ? -12 : key_info_arr[4]) / 12.0f) : 0));
+        uint8_t fan_duty_percent = (uint8_t)(PwmTimConfig.Pulse / 1800.0f * 100.0f);
+        int8_t center_hold = key_info_arr[KEY_CENTER_INDEX];
+        float fan_lock = fanIsActive() ? 1.0f : (center_hold < 0 ? (-(center_hold < -32 ? -32 : center_hold) / 32.0f) : 0.0f);
 
         ssd1315_gram_draw_rframe(&OledHandle, 0, y_position - 40, 128, 32, 5);
         ssd1315_gram_draw_rframe(&OledHandle, 0, y_position - 40, 128 * fan_duty_percent / 100, 32, 5);
@@ -74,9 +79,9 @@ void ui_page_fan_status()
     uint8_t ease_offset = 46 - (easeOutExpo((float)(20 - (page_index == 1 ? ease_counter : 0)) / 40) * 40 + 5);
     ui_draw_status_bar(ease_offset, SW6208_ReadVBUS() * (SW6208_IsCharging() ? SW6208_ReadICharge() : SW6208_ReadIDischarge()) / 1000.0f, SW6208_ReadCapacity());
     char msg_buf[16];
-    mini_sprintf(msg_buf, "FAN-A RPM %05d", HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_6) == GPIO_PIN_SET ? SpdA : 0);
+    mini_sprintf(msg_buf, "FAN-A RPM %05d", fanIsActive() ? SpdA : 0);
     ssd1315_gram_write_string(&OledHandle, 2, ease_offset + 18, msg_buf, 16, SSD1315_COLOR_INVERSE, SSD1315_FONT_16);
-    mini_sprintf(msg_buf, "FAN-B RPM %05d", HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_6) == GPIO_PIN_SET ? SpdB : 0);
+    mini_sprintf(msg_buf, "FAN-B RPM %05d", fanIsActive() ? SpdB : 0);
     ssd1315_gram_write_string(&OledHandle, 2, ease_offset + 28, msg_buf, 16, SSD1315_COLOR_INVERSE, SSD1315_FONT_16);
     mini_sprintf(msg_buf, "%sV", float_to_str(SW6208_ReadVBUS(), 1));
     ssd1315_gram_write_string(&OledHandle, 2, ease_offset + 42, msg_buf, 16, SSD1315_COLOR_INVERSE, SSD1315_FONT_16);
@@ -101,13 +106,13 @@ void ui_page_setting()
 
 void ui_page_sleep()
 {
-    if (page_index == -1 && HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_6) == GPIO_PIN_RESET)
+    if (page_index == -1 && !fanIsActive())
     {
         if (ease_counter > 0)
         {
             ui_page_main();
             ssd1315_gram_draw_box(&OledHandle, 0, 0, 64 * easeOutExpo((float)(20 - ease_counter) / 20), 128, SSD1315_COLOR_BLACK, 0);
-            ease_counter -= 2;
+            ease_counter = (ease_counter > 2) ? (uint8_t)(ease_counter - 2) : 0;
         }
         else
         {

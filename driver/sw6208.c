@@ -8,79 +8,82 @@ volatile struct SW6208_StatusTypedef SW6208_Status = {0x01, 0x00}; // SW6208状�
 int8_t SW6208_WorkPointer = 0;
 
 /*******************************基本操作区*************************************/
-void SW6208_ByteWrite(uint8_t reg, uint8_t data)
+uint8_t SW6208_ByteWrite(uint8_t reg, uint8_t data)
 {
-    SW6208_Status.sendbuf[2] = data;
-    // SW6208_I2C_Transmit(SW6208_I2C_ADDR, reg, (uint8_t *)SW6208_Status.sendbuf + 2, 1, (uint8_t *)&SW6208_Status.flag);
-    // while (SW6208_Status.flag == 0)
-    //     ;
-
-    HAL_I2C_Mem_Write_DMA(&I2cHandle, SW6208_I2C_ADDR, reg, I2C_MEMADD_SIZE_8BIT, (uint8_t *)SW6208_Status.sendbuf + 2, 1);
-    while (HAL_I2C_GetState(&I2cHandle) != HAL_I2C_STATE_READY)
-        ;
+    uint8_t val = data;
+    uint8_t err = I2C_MemWriteSafe(SW6208_I2C_ADDR, reg, &val, 1U, 20U);
+    SW6208_Status.online = (err == 0U) ? 1U : 0U;
+    return err;
 }
 
-void SW6208_ByteRead(uint8_t reg, volatile uint8_t *data)
+uint8_t SW6208_ByteRead(uint8_t reg, volatile uint8_t *data)
 {
-    // SW6208_I2C_Receive(SW6208_I2C_ADDR, reg, (uint8_t *)data, 1, (uint8_t *)&SW6208_Status.flag);
-    // while (SW6208_Status.flag == 0)
-    //     ;
-
-    HAL_I2C_Mem_Read_DMA(&I2cHandle, SW6208_I2C_ADDR, reg, I2C_MEMADD_SIZE_8BIT, (uint8_t *)data, 1);
-    while (HAL_I2C_GetState(&I2cHandle) != HAL_I2C_STATE_READY)
-        ;
+    uint8_t tmp = 0U;
+    uint8_t err = I2C_MemReadSafe(SW6208_I2C_ADDR, reg, &tmp, 1U, 20U);
+    SW6208_Status.online = (err == 0U) ? 1U : 0U;
+    if (err == 0U && data != NULL)
+    {
+        *data = tmp;
+    }
+    return err;
 }
 
 /*SW6208修改对应寄存器的特定位，不对寄存器组作检查
  *遵循读-修改-写的顺序
  *将mask中为1的位按data中的对应位修改成1或0，mask中为0的位不被修改
  */
-void SW6208_ByteModify(uint8_t reg, uint8_t mask, uint8_t data)
+uint8_t SW6208_ByteModify(uint8_t reg, uint8_t mask, uint8_t data)
 {
-    SW6208_ByteRead(reg, SW6208_Status.sendbuf);
-    SW6208_Status.sendbuf[0] = (SW6208_Status.sendbuf[0] & (~mask)) | (data & mask);
-    SW6208_ByteWrite(reg, SW6208_Status.sendbuf[0]);
+    uint8_t val = 0U;
+    if (SW6208_ByteRead(reg, &val) != 0U)
+        return 1U;
+    val = (uint8_t)((val & (~mask)) | (data & mask));
+    return SW6208_ByteWrite(reg, val);
 }
 
 /********************************状态读取区************************************/
+static uint8_t SW6208_ReadADCChannel(uint8_t ch, uint16_t *out)
+{
+    uint8_t hi = 0U, lo = 0U;
+    if (SW6208_ByteWrite(SW6208_CTRG_ADC_SET, ch) != 0U)
+        return 1U;
+    if (SW6208_ByteRead(SW6208_STRG_ADCH, &hi) != 0U)
+        return 1U;
+    if (SW6208_ByteRead(SW6208_STRG_ADCL, &lo) != 0U)
+        return 1U;
+    *out = (uint16_t)((lo & 0x0FU) | ((uint16_t)hi << 4));
+    return 0U;
+}
+
+uint8_t SW6208_ReadVBUSNow(uint16_t *raw_out)
+{
+    uint16_t temp = 0U;
+    if (SW6208_ReadADCChannel(SW6208_ADC_SET_VBUS, &temp) != 0U)
+        return 1U;
+    if (temp > 200U && temp < 4000U)
+    {
+        SW6208_Status.vbus = temp;
+        if (raw_out != NULL)
+            *raw_out = temp;
+        return 0U;
+    }
+    return 1U;
+}
+
 void SW6208_ADCLoad(void)
 { // 读取ADC数据与NTC寄存器（0x13,0x14,0x48）
     uint16_t temp;
-    SW6208_ByteWrite(SW6208_CTRG_ADC_SET, SW6208_ADC_SET_VBAT);
-    SW6208_ByteRead(SW6208_STRG_ADCH, SW6208_Status.sendbuf);
-    SW6208_ByteRead(SW6208_STRG_ADCL, SW6208_Status.sendbuf + 1);
-    temp = (SW6208_Status.sendbuf[1] & 0x0FU) | ((uint16_t)SW6208_Status.sendbuf[0] << 4);
-    if (temp > 400U && temp < 4000U)
+    if (SW6208_ReadADCChannel(SW6208_ADC_SET_VBAT, &temp) == 0U && temp > 400U && temp < 4000U)
         SW6208_Status.vbat = temp;
-    SW6208_ByteWrite(SW6208_CTRG_ADC_SET, SW6208_ADC_SET_VBUS);
-    SW6208_ByteRead(SW6208_STRG_ADCH, SW6208_Status.sendbuf);
-    SW6208_ByteRead(SW6208_STRG_ADCL, SW6208_Status.sendbuf + 1);
-    temp = (SW6208_Status.sendbuf[1] & 0x0FU) | ((uint16_t)SW6208_Status.sendbuf[0] << 4);
-    if (temp > 200U && temp < 4000U)
+    if (SW6208_ReadADCChannel(SW6208_ADC_SET_VBUS, &temp) == 0U && temp > 200U && temp < 4000U)
         SW6208_Status.vbus = temp;
-    SW6208_ByteWrite(SW6208_CTRG_ADC_SET, SW6208_ADC_SET_TCHIP);
-    SW6208_ByteRead(SW6208_STRG_ADCH, SW6208_Status.sendbuf);
-    SW6208_ByteRead(SW6208_STRG_ADCL, SW6208_Status.sendbuf + 1);
-    temp = (SW6208_Status.sendbuf[1] & 0x0FU) | ((uint16_t)SW6208_Status.sendbuf[0] << 4);
-    if (temp > 1500U && temp < 3000U)
+    if (SW6208_ReadADCChannel(SW6208_ADC_SET_TCHIP, &temp) == 0U && temp > 1500U && temp < 3000U)
         SW6208_Status.tchip = temp;
-    SW6208_ByteWrite(SW6208_CTRG_ADC_SET, SW6208_ADC_SET_VNTC);
-    SW6208_ByteRead(SW6208_STRG_ADCH, SW6208_Status.sendbuf);
-    SW6208_ByteRead(SW6208_STRG_ADCL, SW6208_Status.sendbuf + 1);
-    temp = (SW6208_Status.sendbuf[1] & 0x0FU) | ((uint16_t)SW6208_Status.sendbuf[0] << 4);
-    if (temp > 18U && temp < 2000U)
+    if (SW6208_ReadADCChannel(SW6208_ADC_SET_VNTC, &temp) == 0U && temp > 18U && temp < 2000U)
         SW6208_Status.vntc = temp;
-    SW6208_ByteWrite(SW6208_CTRG_ADC_SET, SW6208_ADC_SET_ICHG);
-    SW6208_ByteRead(SW6208_STRG_ADCH, SW6208_Status.sendbuf);
-    SW6208_ByteRead(SW6208_STRG_ADCL, SW6208_Status.sendbuf + 1);
-    temp = (SW6208_Status.sendbuf[1] & 0x0FU) | ((uint16_t)SW6208_Status.sendbuf[0] << 4);
-    if (temp < 2000U)
+    if (SW6208_ReadADCChannel(SW6208_ADC_SET_ICHG, &temp) == 0U && temp < 2000U)
         SW6208_Status.icharge = temp;
-    SW6208_ByteWrite(SW6208_CTRG_ADC_SET, SW6208_ADC_SET_IDIS);
-    SW6208_ByteRead(SW6208_STRG_ADCH, SW6208_Status.sendbuf);
-    SW6208_ByteRead(SW6208_STRG_ADCL, SW6208_Status.sendbuf + 1);
-    temp = (SW6208_Status.sendbuf[1] & 0x0FU) | ((uint16_t)SW6208_Status.sendbuf[0] << 4);
-    if (temp < 2000U)
+    if (SW6208_ReadADCChannel(SW6208_ADC_SET_IDIS, &temp) == 0U && temp < 2000U)
         SW6208_Status.idischg = temp;
     SW6208_ByteRead(SW6208_CTRG_NTC1, &SW6208_Status.ntcstat);
 }
@@ -289,12 +292,24 @@ void SW6208_PortCRoleSet(uint8_t role)
     SW6208_ByteModify(SW6208_CTRG_TYPEC, SW6208_TYPEC_MSK, (role << 2) & SW6208_TYPEC_MSK);
 }
 
+void SW6208_SetSleepLightLoad(uint8_t sleep_mode)
+{
+    if (sleep_mode)
+    {
+        SW6208_ByteWrite(SW6208_CTRG_PORT0, SW6208_PORT0_SPNL_32S | SW6208_PORT0_MPNL_32S | SW6208_PORT0_INL_55M | SW6208_PORT0_HVINL_EN);
+    }
+    else
+    {
+        SW6208_ByteWrite(SW6208_CTRG_PORT0, SW6208_PORT0_SPNL_64S | SW6208_PORT0_MPNL_64S | SW6208_PORT0_INL_25M | SW6208_PORT0_HVINL_EN);
+    }
+}
+
 /********************************初始化区**************************************/
 // 用户需要根据需求对该函数参照头文件中的寄存器位定义进行修改
 void SW6208_Init(void)
 { // SW6208不支持连续写，无法使用初始化表，只能一个一个赋值
     SW6208_ByteWrite(SW6208_CTRG_KEY, SW6208_KEY_DC_NOBST | SW6208_KEY_LP_LU_WLED | SW6208_KEY_SC_A1 | SW6208_KEY_SC_500M | SW6208_KEY_SC_NORSP);
-    SW6208_ByteWrite(SW6208_STRG_DISPLAY, SW6208_DISPLAY_INITED);
+    uint8_t disp_err = SW6208_ByteWrite(SW6208_STRG_DISPLAY, SW6208_DISPLAY_INITED);
     SW6208_ByteModify(SW6208_CTRG_QC0, SW6208_QC0_MSK, SW6208_QC0_C_DMINS_EN | SW6208_QC0_AFC_12V_EN | SW6208_QC0_FCP_12V_EN | SW6208_QC0_VIN_12V_DIS | SW6208_QC0_VOUT_12V);
     SW6208_ByteWrite(SW6208_CTRG_QC1, 0x00);
     SW6208_ByteModify(SW6208_CTRG_QC2, SW6208_QC2_MSK, SW6208_QC2_PSDLOAD_DIS | SW6208_QC2_CNOLOAD_DIS | SW6208_QC2_A_QCSRC_EN | SW6208_QC2_FCPSRC_EN);
@@ -306,7 +321,7 @@ void SW6208_Init(void)
     SW6208_ByteModify(SW6208_CTRG_PD1, SW6208_PD1_MSK, SW6208_PD1_FIX12V | SW6208_PD1_ENPPS0 | SW6208_PD1_R5VPDO_DIS | SW6208_PD1_ENPPS1);
     SW6208_ByteModify(SW6208_CTRG_PD2, SW6208_PD2_MSK, SW6208_PD2_5V_3A0 | SW6208_PD2_9V_2A0 | SW6208_PD2_12V_1A5);
     SW6208_ByteModify(SW6208_CTRG_PD3, SW6208_PD3_MSK, SW6208_PD3_MPPD_EN | SW6208_PD3_S1V2_EN);
-    SW6208_ByteWrite(SW6208_CTRG_PORT0, SW6208_PORT0_SPNL_32S | SW6208_PORT0_MPNL_32S | SW6208_PORT0_INL_55M | SW6208_PORT0_HVINL_EN);
+    SW6208_SetSleepLightLoad(0U);
     SW6208_ByteModify(SW6208_CTRG_PORT1, SW6208_PORT1_MSK, SW6208_PORT1_A_DM_EN | SW6208_PORT1_LCOMP_EN | SW6208_PORT1_A1_DIS | SW6208_PORT1_A2_DIS | SW6208_PORT1_CNL_DIS);
     SW6208_ByteModify(SW6208_CTRG_WLSS, SW6208_WLSS_MSK, SW6208_WLSS_NL_120M | SW6208_WLSS_NL_120S | SW6208_WLSS_DIS);
     SW6208_ByteModify(SW6208_CTRG_LUEN, SW6208_LUEN_MSK, SW6208_LUEN_DIS);
@@ -320,8 +335,11 @@ void SW6208_Init(void)
     SW6208_ByteModify(SW6208_CTRG_NTC0, SW6208_NTC0_MSK, SW6208_NTC0_LM20 | SW6208_NTC0_H65 | SW6208_NTC0_NOAUTO);
     SW6208_ByteModify(SW6208_CTRG_NTC1, SW6208_NTC1_MSK, SW6208_NTC1_H60 | SW6208_NTC1_LM15 | SW6208_NTC1_HYS5);
     SW6208_ByteModify(SW6208_CTRG_TEMP, SW6208_TEMP_MSK, SW6208_TEMP_OTP_160 | SW6208_TEMP_BST_DIS | SW6208_TEMP_BST_115);
-    SW6208_ByteWrite(SW6208_CTRG_PORTEVT, SW6208_PORTEVT_CRMV | SW6208_PORTEVT_A2RMV | SW6208_PORTEVT_A1RMV);
-    SW6208_Status.initialized = 1;
+    if (disp_err == 0U)
+    {
+        SW6208_Status.display |= SW6208_DISPLAY_INITED;
+        SW6208_Status.initialized = 1U;
+    }
 }
 
 uint8_t SW6208_IsInitialized(void)
@@ -338,38 +356,27 @@ void SW6208_WorkerUpdate(void)
     {
     case 0:
         SW6208_ADCLoad();
-        if (SW6208_ReadVBUS() > 16.0f ||
-            SW6208_ReadICharge() > 4000.0f ||
-            SW6208_ReadIDischarge() > 4000.0f)
-        {
-            SW6208_Init();
-            SW6208_WorkPointer = 0;
-        }
-        else
-        {
-            SW6208_WorkPointer++;
-        }
+        SW6208_WorkPointer = 1;
         break;
     case 1:
         SW6208_PortLoad();
-        SW6208_WorkPointer++;
+        SW6208_WorkPointer = 2;
         break;
     case 2:
         SW6208_CapacityLoad();
-        SW6208_WorkPointer++;
+        SW6208_WorkPointer = 3;
         break;
     case 3:
         SW6208_StatusLoad();
-        SW6208_WorkPointer++;
+        if (SW6208_Status.online && SW6208_IsInitialized() == 0)
+        {
+            SW6208_Init();
+        }
+        SW6208_WorkPointer = 0;
         break;
 
     default:
         SW6208_WorkPointer = 0;
         break;
-    }
-
-    if (SW6208_IsInitialized() == 0)
-    {
-        SW6208_Init();
     }
 }

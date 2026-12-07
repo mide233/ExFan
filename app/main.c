@@ -1,5 +1,122 @@
 #include "main.h"
 
+static void i2c_delay_short(void)
+{
+    for (volatile uint32_t i = 0; i < 60U; i++)
+    {
+        __asm("nop");
+    }
+}
+
+uint8_t I2C_InitSafe(void)
+{
+    I2cHandle.Instance = I2C;                                 /* I2C */
+    I2cHandle.Init.ClockSpeed = I2C_SPEEDCLOCK;               /* I2C通讯速度 */
+    I2cHandle.Init.DutyCycle = I2C_DUTYCYCLE;                 /* I2C占空比 */
+    I2cHandle.Init.OwnAddress1 = I2C_ADDRESS;                 /* I2C地址 */
+    I2cHandle.Init.GeneralCallMode = I2C_GENERALCALL_DISABLE; /* 禁止广播呼叫 */
+    I2cHandle.Init.NoStretchMode = I2C_NOSTRETCH_DISABLE;     /* 允许时钟延长 */
+    return (HAL_I2C_Init(&I2cHandle) == HAL_OK) ? 0U : 1U;
+}
+
+void I2C_RecoverBus(void)
+{
+    GPIO_InitTypeDef gpio = {0};
+
+    HAL_I2C_DeInit(&I2cHandle);
+    __HAL_RCC_GPIOF_CLK_ENABLE();
+
+    /* PF1 = SCL, PF0 = SDA */
+    HAL_GPIO_WritePin(GPIOF, GPIO_PIN_0 | GPIO_PIN_1, GPIO_PIN_SET);
+    gpio.Pin = GPIO_PIN_0 | GPIO_PIN_1;
+    gpio.Mode = GPIO_MODE_OUTPUT_OD;
+    gpio.Pull = GPIO_PULLUP;
+    gpio.Speed = GPIO_SPEED_FREQ_HIGH;
+    HAL_GPIO_Init(GPIOF, &gpio);
+    i2c_delay_short();
+
+    for (uint8_t i = 0; i < 9U; i++)
+    {
+        if (HAL_GPIO_ReadPin(GPIOF, GPIO_PIN_0) == GPIO_PIN_SET)
+            break;
+        HAL_GPIO_WritePin(GPIOF, GPIO_PIN_1, GPIO_PIN_RESET);
+        i2c_delay_short();
+        HAL_GPIO_WritePin(GPIOF, GPIO_PIN_1, GPIO_PIN_SET);
+        i2c_delay_short();
+    }
+
+    /* Generate manual STOP: SDA low -> SCL high -> SDA high */
+    HAL_GPIO_WritePin(GPIOF, GPIO_PIN_0, GPIO_PIN_RESET);
+    i2c_delay_short();
+    HAL_GPIO_WritePin(GPIOF, GPIO_PIN_1, GPIO_PIN_SET);
+    i2c_delay_short();
+    HAL_GPIO_WritePin(GPIOF, GPIO_PIN_0, GPIO_PIN_SET);
+    i2c_delay_short();
+
+    I2C_InitSafe();
+}
+
+void I2C_PrepareSleep(void)
+{
+    uint32_t start = HAL_GetTick();
+    while (__HAL_I2C_GET_FLAG(&I2cHandle, I2C_FLAG_BUSY) != RESET)
+    {
+        if ((HAL_GetTick() - start) >= 5U)
+            break;
+    }
+    __HAL_I2C_DISABLE(&I2cHandle);
+}
+
+void I2C_ResumeAfterSleep(void)
+{
+    if (HAL_GPIO_ReadPin(GPIOF, GPIO_PIN_0) == GPIO_PIN_RESET ||
+        HAL_GPIO_ReadPin(GPIOF, GPIO_PIN_1) == GPIO_PIN_RESET)
+    {
+        I2C_RecoverBus();
+    }
+    else
+    {
+        HAL_I2C_DeInit(&I2cHandle);
+        I2C_InitSafe();
+    }
+}
+
+uint8_t I2C_MemWriteSafe(uint16_t dev_addr, uint16_t mem_addr, uint8_t *data, uint16_t size, uint32_t timeout_ms)
+{
+    if (HAL_I2C_Mem_Write(&I2cHandle, dev_addr, mem_addr, I2C_MEMADD_SIZE_8BIT, data, size, timeout_ms) == HAL_OK)
+        return 0U;
+
+    uint32_t err = HAL_I2C_GetError(&I2cHandle);
+    if (err != HAL_I2C_ERROR_AF || __HAL_I2C_GET_FLAG(&I2cHandle, I2C_FLAG_BUSY) != RESET)
+    {
+        I2C_RecoverBus();
+    }
+
+    if (HAL_I2C_Mem_Write(&I2cHandle, dev_addr, mem_addr, I2C_MEMADD_SIZE_8BIT, data, size, timeout_ms) == HAL_OK)
+        return 0U;
+
+    I2C_RecoverBus();
+    return 1U;
+}
+
+uint8_t I2C_MemReadSafe(uint16_t dev_addr, uint16_t mem_addr, uint8_t *data, uint16_t size, uint32_t timeout_ms)
+{
+    if (HAL_I2C_Mem_Read(&I2cHandle, dev_addr, mem_addr, I2C_MEMADD_SIZE_8BIT, data, size, timeout_ms) == HAL_OK)
+        return 0U;
+
+    uint32_t err = HAL_I2C_GetError(&I2cHandle);
+    if (err != HAL_I2C_ERROR_AF || __HAL_I2C_GET_FLAG(&I2cHandle, I2C_FLAG_BUSY) != RESET)
+    {
+        I2C_RecoverBus();
+    }
+
+    if (HAL_I2C_Mem_Read(&I2cHandle, dev_addr, mem_addr, I2C_MEMADD_SIZE_8BIT, data, size, timeout_ms) == HAL_OK)
+        return 0U;
+
+    I2C_RecoverBus();
+    return 1U;
+}
+
 int main(void)
 {
     HAL_Init();
@@ -7,20 +124,16 @@ int main(void)
     GPIOInit();
     TIMInit();
 
-    I2cHandle.Instance = I2C;                                 /* I2C */
-    I2cHandle.Init.ClockSpeed = I2C_SPEEDCLOCK;               /* I2C通讯速度 */
-    I2cHandle.Init.DutyCycle = I2C_DUTYCYCLE;                 /* I2C占空比 */
-    I2cHandle.Init.OwnAddress1 = I2C_ADDRESS;                 /* I2C地址 */
-    I2cHandle.Init.GeneralCallMode = I2C_GENERALCALL_DISABLE; /* 禁止广播呼叫 */
-    I2cHandle.Init.NoStretchMode = I2C_NOSTRETCH_DISABLE;     /* 允许时钟延长 */
-    if (HAL_I2C_Init(&I2cHandle) != HAL_OK)
-        Error_Handler();
+    if (I2C_InitSafe() != 0U)
+        I2C_RecoverBus();
 
+    HAL_Delay(20);
     ssd1315_iic_init(SSD1315_INTERFACE_IIC, SSD1315_ADDR_SA0_1);
+    ssd1315_set_contrast(&OledHandle, 63);
     ssd1315_set_display(&OledHandle, SSD1315_DISPLAY_ON);
-    ssd1315_set_contrast(&OledHandle, 0x1F);
 
     SW6208_Init();
+    ensureA1Port();
 
     CppMain();
 
@@ -70,7 +183,7 @@ void TIMInit(void)
     if (HAL_TIM_Base_Start_IT(&SpdMesTimHandle) != HAL_OK)
         Error_Handler();
 
-    HAL_NVIC_SetPriority(TIM1_BRK_UP_TRG_COM_IRQn, 2, 0);
+    HAL_NVIC_SetPriority(TIM1_BRK_UP_TRG_COM_IRQn, 1, 0);
 
     // CONF SPEED MEASURE TIM
     SpdMesTimConfig.ICPolarity = TIM_ICPOLARITY_FALLING;
@@ -120,36 +233,103 @@ void TIMInit(void)
     PwmTimConfig.Pulse = 600;
 }
 
-uint32_t SpdMesCntA, SpdMesCntB = 0;
-uint32_t SpdMesLastA, SpdMesLastB = 0;
+static volatile uint32_t SpdMesCntA = 0, SpdMesCntB = 0;
+static volatile uint32_t SpdMesLastA = 0, SpdMesLastB = 0;
+static volatile uint8_t SpdMesPrimedA = 0, SpdMesPrimedB = 0;
+
+void TIM1_ResetSpeedCapture(void)
+{
+    __disable_irq();
+    SpdMesCntA = 0;
+    SpdMesCntB = 0;
+    SpdMesLastA = 0;
+    SpdMesLastB = 0;
+    SpdMesPrimedA = 0;
+    SpdMesPrimedB = 0;
+    SpdA = 0;
+    SpdB = 0;
+    last_spd_a_tick = 0;
+    last_spd_b_tick = 0;
+    __HAL_TIM_CLEAR_FLAG(&SpdMesTimHandle, TIM_FLAG_UPDATE | TIM_FLAG_CC3 | TIM_FLAG_CC4);
+    __enable_irq();
+}
 
 void TIM1_BRK_UP_TRG_COM_IRQHandler()
 {
     if (__HAL_TIM_GET_FLAG(&SpdMesTimHandle, TIM_FLAG_UPDATE))
     {
         __HAL_TIM_CLEAR_FLAG(&SpdMesTimHandle, TIM_FLAG_UPDATE);
-        SpdMesCntA += 65536U;
-        SpdMesCntB += 65536U;
+        if (SpdMesCntA < 0x10000000U)
+            SpdMesCntA += 65536U;
+        if (SpdMesCntB < 0x10000000U)
+            SpdMesCntB += 65536U;
     }
 }
 
 void TIM1_CC_IRQHandler()
 {
+    uint8_t updated = 0;
+    if (__HAL_TIM_GET_FLAG(&SpdMesTimHandle, TIM_FLAG_UPDATE))
+    {
+        __HAL_TIM_CLEAR_FLAG(&SpdMesTimHandle, TIM_FLAG_UPDATE);
+        if (SpdMesCntA < 0x10000000U)
+            SpdMesCntA += 65536U;
+        if (SpdMesCntB < 0x10000000U)
+            SpdMesCntB += 65536U;
+        updated = 1;
+    }
+
     if (__HAL_TIM_GET_FLAG(&SpdMesTimHandle, TIM_FLAG_CC3))
     {
         __HAL_TIM_CLEAR_FLAG(&SpdMesTimHandle, TIM_FLAG_CC3);
-        SpdA = 45000000 / (SpdMesCntA + HAL_TIM_ReadCapturedValue(&SpdMesTimHandle, TIM_CHANNEL_3) - SpdMesLastA);
-        SpdMesLastA = HAL_TIM_ReadCapturedValue(&SpdMesTimHandle, TIM_CHANNEL_3);
-        SpdMesCntA = 0;
+        uint32_t cap = HAL_TIM_ReadCapturedValue(&SpdMesTimHandle, TIM_CHANNEL_3);
+        if (SpdMesPrimedA)
+        {
+            uint32_t cnt = SpdMesCntA;
+            if (updated && cap > 0x8000U && cnt >= 65536U)
+                cnt -= 65536U;
+            uint32_t total = cnt + cap;
+            if (total > SpdMesLastA)
+            {
+                uint32_t delta = total - SpdMesLastA;
+                uint32_t rpm = 45000000U / delta;
+                SpdA = (rpm > 65535U) ? 65535U : (uint16_t)rpm;
+                last_spd_a_tick = HAL_GetTick();
+            }
+        }
+        else
+        {
+            SpdMesPrimedA = 1;
+        }
+        SpdMesLastA = cap;
+        SpdMesCntA = (updated && cap > 0x8000U) ? 65536U : 0U;
     }
     if (__HAL_TIM_GET_FLAG(&SpdMesTimHandle, TIM_FLAG_CC4))
     {
         __HAL_TIM_CLEAR_FLAG(&SpdMesTimHandle, TIM_FLAG_CC4);
-        SpdB = 45000000 / (SpdMesCntB + HAL_TIM_ReadCapturedValue(&SpdMesTimHandle, TIM_CHANNEL_4) - SpdMesLastB);
-        SpdMesLastB = HAL_TIM_ReadCapturedValue(&SpdMesTimHandle, TIM_CHANNEL_4);
-        SpdMesCntB = 0;
+        uint32_t cap = HAL_TIM_ReadCapturedValue(&SpdMesTimHandle, TIM_CHANNEL_4);
+        if (SpdMesPrimedB)
+        {
+            uint32_t cnt = SpdMesCntB;
+            if (updated && cap > 0x8000U && cnt >= 65536U)
+                cnt -= 65536U;
+            uint32_t total = cnt + cap;
+            if (total > SpdMesLastB)
+            {
+                uint32_t delta = total - SpdMesLastB;
+                uint32_t rpm = 45000000U / delta;
+                SpdB = (rpm > 65535U) ? 65535U : (uint16_t)rpm;
+                last_spd_b_tick = HAL_GetTick();
+            }
+        }
+        else
+        {
+            SpdMesPrimedB = 1;
+        }
+        SpdMesLastB = cap;
+        SpdMesCntB = (updated && cap > 0x8000U) ? 65536U : 0U;
     }
-    sleep_counter = 0; // Disable sleep mode when there is speed signal
+    last_activity_tick = HAL_GetTick();
 }
 
 void GPIOInit(void)
@@ -161,18 +341,11 @@ void GPIOInit(void)
     __HAL_RCC_GPIOB_CLK_ENABLE();
     __HAL_RCC_GPIOF_CLK_ENABLE();
 
-    // PF4配置为模拟输入
+    // PF4与PB6共用TSSOP20第5脚，配置为模拟输入避免冲突（PB6和外部100k下拉生效）
     GPIO_InitStruct.Pin = GPIO_PIN_4;
     GPIO_InitStruct.Mode = GPIO_MODE_ANALOG;
     GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
-    GPIO_InitStruct.Pull = GPIO_PULLDOWN;
-    HAL_GPIO_Init(GPIOF, &GPIO_InitStruct);
-
-    // PF2配置为模拟输入
-    GPIO_InitStruct.Pin = GPIO_PIN_2;
-    GPIO_InitStruct.Mode = GPIO_MODE_ANALOG;
-    GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
-    GPIO_InitStruct.Pull = GPIO_PULLDOWN;
+    GPIO_InitStruct.Pull = GPIO_NOPULL;
     HAL_GPIO_Init(GPIOF, &GPIO_InitStruct);
 
     // 用户配置口线
@@ -278,6 +451,7 @@ void SystemClockConfig(void)
 
 void Error_Handler(void)
 {
+    NVIC_SystemReset();
     while (1)
         __asm("nop");
 }

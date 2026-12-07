@@ -11,7 +11,9 @@ TIM_IC_InitTypeDef SpdMesTimConfig;
 
 Settings SysSettings;
 
-uint16_t SpdA, SpdB, sleep_counter = 0;
+volatile uint16_t SpdA = 0, SpdB = 0;
+volatile uint32_t last_spd_a_tick = 0, last_spd_b_tick = 0;
+volatile uint32_t last_activity_tick = 0;
 
 // 主程序入口
 void CppMain()
@@ -19,46 +21,74 @@ void CppMain()
     SysSettings.sleep_time = 300;
     SysSettings.brightness = 63;
 
+    uint32_t now = HAL_GetTick();
+    last_activity_tick = now;
+    uint32_t last_ui_tick = now - 25U;
+    uint32_t last_sw_tick = now - 100U;
+    uint32_t last_repeat_tick = now;
+
     while (1)
     {
-        // UI START
-        ssd1315_clear_by_color(&OledHandle, 0x00, 0);
+        now = HAL_GetTick();
 
-        switch (page_index)
+        fanService();
+        key_handler_update();
+
+        if ((now - last_ui_tick) >= 25U)
         {
-        case -1:
-            ui_page_sleep();
-            break;
-        case 0:
-            ui_page_main();
-            break;
-        case 1:
-            ui_page_fan_status();
-            break;
-        case 2:
-            ui_page_setting();
-            break;
+            last_ui_tick = now;
 
-        default:
-            break;
+            // UI START
+            ssd1315_clear_by_color(&OledHandle, 0x00, 0);
+
+            switch (page_index)
+            {
+            case -1:
+                ui_page_sleep();
+                break;
+            case 0:
+                ui_page_main();
+                break;
+            case 1:
+                ui_page_fan_status();
+                break;
+            case 2:
+                ui_page_setting();
+                break;
+
+            default:
+                page_index = 0;
+                break;
+            }
+
+            if (page_index != -1 || ease_counter > 0)
+            {
+                ssd1315_gram_update(&OledHandle);
+            }
         }
 
-        ssd1315_gram_update(&OledHandle);
-
-        if (!SW6208_IsA1PortON())
+        now = HAL_GetTick();
+        if (fan_phase != FAN_RAIL && (now - last_sw_tick) >= 100U)
         {
-            SW6208_PortA1Insert();
+            last_sw_tick = now;
+            SW6208_WorkerUpdate();
+
+            if (!fanIsActive() && SW6208_Status.online && !SW6208_IsA1PortON() &&
+                (now - a1_insert_tick) >= 2000U)
+            {
+                ensureA1Port();
+            }
         }
 
         if (key_status != -1)
         {
-            sleep_counter = 0;
+            int8_t key = key_status;
+            key_status = -1;
+            last_activity_tick = HAL_GetTick();
 
-            switch (key_status)
+            switch (key)
             {
             case KEY_UP_INDEX:
-                key_status = -1;
-
                 if (page_index == 0 || page_index == 1)
                 {
                     page_index++;
@@ -69,121 +99,108 @@ void CppMain()
                     page_index = 0;
                     ease_counter = 20;
                 }
-
                 break;
-            case KEY_DOWN_INDEX:
-                key_status = -1;
 
+            case KEY_DOWN_INDEX:
                 if (page_index == 1 || page_index == 2)
                 {
                     page_index--;
                     ease_counter = 20;
                 }
-                else if (page_index == 0)
+                else if (page_index == 0 && !fanIsActive())
                 {
                     page_index = -1;
                     ease_counter = 20;
                 }
-
                 break;
+
             case KEY_RIGHT_INDEX:
-                key_status = -1;
-
                 if (page_index == 0)
                 {
-                    if (PwmTimConfig.Pulse < 1800)
-                        PwmTimConfig.Pulse += 50;
-                    if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_6) == GPIO_PIN_SET)
-                        applyPwmConf();
+                    PwmTimConfig.Pulse = (PwmTimConfig.Pulse + 50U <= FAN_PWM_PERIOD) ? (PwmTimConfig.Pulse + 50U) : FAN_PWM_PERIOD;
+                    applyPwmConf();
                 }
                 else if (page_index == 2)
                 {
-                    SysSettings.brightness = SysSettings.brightness < 255 ? SysSettings.brightness + 8 : 255;
+                    SysSettings.brightness = SysSettings.brightness <= 247U ? (uint8_t)(SysSettings.brightness + 8U) : 255U;
                     ssd1315_set_contrast(&OledHandle, SysSettings.brightness);
                 }
-
                 break;
-            case KEY_LEFT_INDEX:
-                key_status = -1;
 
+            case KEY_LEFT_INDEX:
                 if (page_index == 0)
                 {
-                    if (PwmTimConfig.Pulse > 0)
-                        PwmTimConfig.Pulse -= 50;
-                    if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_6) == GPIO_PIN_SET)
-                        applyPwmConf();
+                    PwmTimConfig.Pulse = (PwmTimConfig.Pulse >= FAN_MIN_DUTY + 50U) ? (PwmTimConfig.Pulse - 50U) : FAN_MIN_DUTY;
+                    applyPwmConf();
                 }
                 else if (page_index == 2)
                 {
-                    SysSettings.brightness = SysSettings.brightness > 0 ? SysSettings.brightness - 8 : 0;
+                    SysSettings.brightness = SysSettings.brightness >= 8U ? (uint8_t)(SysSettings.brightness - 8U) : 0U;
                     ssd1315_set_contrast(&OledHandle, SysSettings.brightness);
                 }
-
                 break;
 
             case KEY_CENTER_INDEX:
-                key_status = -1;
                 if (page_index == 0 || page_index == 1)
                 {
-                    if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_6) == GPIO_PIN_SET)
+                    if (fanIsActive())
                         stopFan();
                 }
-
                 break;
+
             case KEY_CENTER_LONG_PRESS_INDEX:
-                key_status = -1;
-                if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_6) == GPIO_PIN_RESET)
+                if (page_index == 0 || page_index == 1)
                 {
-                    applyPwmConf();
-                    startFan();
+                    if (!fanIsActive())
+                        startFan();
                 }
                 break;
-            case KEY_LEFT_LONG_PRESS_INDEX:
-                key_status = -1;
-                if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_6) == GPIO_PIN_SET)
-                    applyPwmConf();
-                if (page_index == 2)
-                    ssd1315_set_contrast(&OledHandle, SysSettings.brightness);
 
-                break;
+            case KEY_LEFT_LONG_PRESS_INDEX:
             case KEY_RIGHT_LONG_PRESS_INDEX:
-                key_status = -1;
-                if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_6) == GPIO_PIN_SET)
-                    applyPwmConf();
+                applyPwmConf();
                 if (page_index == 2)
                     ssd1315_set_contrast(&OledHandle, SysSettings.brightness);
                 break;
 
             default:
-                key_status = -1;
                 break;
             }
         }
-        else // Long press handling
+        else if ((now - last_repeat_tick) >= 50U) // Long press auto-repeat
         {
             for (uint8_t i = 0; i < 5; i++)
             {
-                if (key_info_arr[i] <= -10)
+                if (key_info_arr[i] <= -30)
                 {
+                    last_repeat_tick = now;
+                    last_activity_tick = now;
                     switch (i)
                     {
-                    case KEY_UP_INDEX:
-                        break;
-                    case KEY_DOWN_INDEX:
-                        break;
                     case KEY_LEFT_INDEX:
-                        if (PwmTimConfig.Pulse > 0 && page_index == 0)
-                            PwmTimConfig.Pulse -= 50;
-                        if (page_index == 2 && SysSettings.brightness >= 8)
-                            SysSettings.brightness -= 8;
+                        if (page_index == 0 && PwmTimConfig.Pulse > FAN_MIN_DUTY)
+                        {
+                            PwmTimConfig.Pulse = (PwmTimConfig.Pulse >= FAN_MIN_DUTY + 50U) ? (PwmTimConfig.Pulse - 50U) : FAN_MIN_DUTY;
+                            applyPwmConf();
+                        }
+                        if (page_index == 2 && SysSettings.brightness >= 8U)
+                        {
+                            SysSettings.brightness -= 8U;
+                            ssd1315_set_contrast(&OledHandle, SysSettings.brightness);
+                        }
                         break;
                     case KEY_RIGHT_INDEX:
-                        if (PwmTimConfig.Pulse < 1800 && page_index == 0)
-                            PwmTimConfig.Pulse += 50;
-                        if (page_index == 2 && SysSettings.brightness <= 247)
-                            SysSettings.brightness += 8;
+                        if (page_index == 0 && PwmTimConfig.Pulse < FAN_PWM_PERIOD)
+                        {
+                            PwmTimConfig.Pulse = (PwmTimConfig.Pulse + 50U <= FAN_PWM_PERIOD) ? (PwmTimConfig.Pulse + 50U) : FAN_PWM_PERIOD;
+                            applyPwmConf();
+                        }
+                        if (page_index == 2 && SysSettings.brightness <= 247U)
+                        {
+                            SysSettings.brightness += 8U;
+                            ssd1315_set_contrast(&OledHandle, SysSettings.brightness);
+                        }
                         break;
-
                     default:
                         break;
                     }
@@ -191,16 +208,13 @@ void CppMain()
             }
         }
 
-        if (sleep_counter >= SysSettings.sleep_time)
+        if (!fanIsActive() && page_index != -1 &&
+            (HAL_GetTick() - last_activity_tick) >= ((uint32_t)SysSettings.sleep_time * 33U))
         {
             stopFan();
             page_index = -1;
             ease_counter = 20;
-            sleep_counter = 0;
+            last_activity_tick = HAL_GetTick();
         }
-
-        key_handler_update();
-        SW6208_WorkerUpdate();
-        sleep_counter++;
     }
 }

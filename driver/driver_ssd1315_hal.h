@@ -71,6 +71,8 @@ extern "C"
 #define SSD1315_BASIC_DEFAULT_COLUMN_ADDRESS_RANGE_END 0x7F                         /**< set range end */
 
     uint8_t ssd1315_iic_init(ssd1315_interface_t interface, ssd1315_address_t addr);
+    uint8_t ssd1315_wakeup_init(uint8_t contrast);
+    uint8_t ssd1315_sleep_off(void);
 
     /**
      * @defgroup ssd1315_interface_driver ssd1315 interface driver function
