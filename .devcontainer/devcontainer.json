@@ -1,0 +1,29 @@
+{
+    "name": "ExFan",
+    "dockerComposeFile": [
+        "docker-compose.yml",
+        ".generated/docker-compose.local.override.yml"
+    ],
+    "service": "exfan-develop",
+    "workspaceFolder": "/workspaces/ExFan",
+    "initializeCommand": "bash .devcontainer/scripts/generate-local-override.sh && bash .devcontainer/scripts/probe-host-tools.sh",
+    "postCreateCommand": "bash .devcontainer/scripts/setup-shell-history.sh && bash .devcontainer/scripts/bootstrap-tools.sh && git submodule update --init --recursive",
+    "customizations": {
+        "vscode": {
+            "settings": {
+                "remote.autoForwardPorts": false
+            },
+            "extensions": [
+                "llvm-vs-code-extensions.vscode-clangd",
+                "ms-vscode.cmake-tools",
+                "marus25.cortex-debug",
+                "ms-python.vscode-pylance",
+                "ms-python.python",
+                "ms-python.debugpy",
+                "streetsidesoftware.code-spell-checker",
+                "mhutchie.git-graph"
+            ]
+        }
+    },
+    "remoteUser": "ubuntu"
+}

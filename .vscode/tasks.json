@@ -2,6 +2,64 @@
     "version": "2.0.0",
     "tasks": [
         {
+            "label": "cmake: configure (Debug)",
+            "type": "shell",
+            "command": "cmake",
+            "args": [
+                "--preset",
+                "Debug"
+            ],
+            "problemMatcher": [
+                "$gcc"
+            ],
+            "group": "build"
+        },
+        {
+            "label": "cmake: build (Debug)",
+            "type": "shell",
+            "command": "cmake",
+            "args": [
+                "--build",
+                "--preset",
+                "Debug"
+            ],
+            "problemMatcher": [
+                "$gcc"
+            ],
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            }
+        },
+        {
+            "label": "cmake: build (Release)",
+            "type": "shell",
+            "command": "cmake",
+            "args": [
+                "--build",
+                "--preset",
+                "Release"
+            ],
+            "problemMatcher": [
+                "$gcc"
+            ],
+            "group": "build"
+        },
+        {
+            "label": "cmake: clean (Debug)",
+            "type": "shell",
+            "command": "cmake",
+            "args": [
+                "--build",
+                "--preset",
+                "Debug",
+                "--target",
+                "clean"
+            ],
+            "problemMatcher": [],
+            "group": "build"
+        },
+        {
             "label": "Flash AIR001",
             "type": "process",
             "command": "pyocd",
@@ -13,26 +71,35 @@
                 "py32f030x6",
                 "-f",
                 "4M",
-                "build/exfan.elf"
+                "build/Debug/exfan.elf"
             ],
-            "dependsOn": ["CMake: build"],
+            "dependsOn": [
+                "cmake: build (Debug)"
+            ],
             "options": {
-                "cwd": "${workspaceRoot}"
+                "cwd": "${workspaceFolder}"
             },
-            "group": {
-                "kind": "build",
-                "isDefault": true
-            },
-            "problemMatcher": ["$gcc"]
+            "problemMatcher": [
+                "$gcc"
+            ],
+            "group": "build"
         },
         {
-            "type": "cmake",
-            "label": "CMake: build",
-            "command": "build",
-            "targets": ["all"],
-            "group": "build",
-            "problemMatcher": [],
-            "detail": "CMake template build task"
+            "label": "Erase AIR001",
+            "type": "process",
+            "command": "pyocd",
+            "args": [
+                "erase",
+                "--config",
+                "py32f030x6_project.pyocd.yaml",
+                "-t",
+                "py32f030x6",
+                "--chip"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": []
         }
     ]
 }

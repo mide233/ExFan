@@ -6,7 +6,7 @@
     "configurations": [
         {
             "cwd": "${workspaceRoot}",
-            "executable": "./build/exfan.elf",
+            "executable": "build/Debug/exfan.elf",
             "name": "DAP/AIR001",
             "request": "launch",
             "type": "cortex-debug",
@@ -18,7 +18,7 @@
             "svdFile": "./air001xx.svd",
             "runToEntryPoint": "main",
             "showDevDebugOutput": "raw",
-            "preLaunchTask": "CMake: build",
+            "preLaunchTask": "cmake: build (Debug)",
             "postLaunchCommands": [
                 "set confirm off",
                 "monitor reset halt",
